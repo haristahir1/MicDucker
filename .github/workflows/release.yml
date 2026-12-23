@@ -1,0 +1,23 @@
+# Pushing a tag such as v1.1 builds MicDucker and attaches the zip to a release.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        shell: powershell
+        run: ./src/build.ps1
+      - name: Package
+        shell: powershell
+        run: Compress-Archive MicDucker.exe, README.md, LICENSE "MicDucker-$env:GITHUB_REF_NAME.zip"
+      - name: Publish
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" "MicDucker-$GITHUB_REF_NAME.zip" --title "MicDucker $GITHUB_REF_NAME" --notes "Unzip to a folder you will keep, then run \`.\\MicDucker.exe --install\` in PowerShell. Windows may warn about an unknown publisher because the app is not signed."
