@@ -1,0 +1,7 @@
+# Built app and its per-PC files
+MicDucker*.exe
+settings.ini
+mic-apps.txt
+restore.dat
+log.txt
+*.zip
