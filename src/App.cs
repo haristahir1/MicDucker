@@ -73,7 +73,7 @@ namespace MicDucker
             level.Value = cfg.Level;
             power.IsChecked = cfg.Enabled;
             boot.IsChecked = Startup.On;
-            Speed("Fast", 200, 250); Speed("Normal", 500, 600); Speed("Slow", 1500, 1500);
+            Speed("Fast", 200, 250); Speed("Normal", 1300, 300); Speed("Slow", 1500, 1500);
 
             RadioButton onMic = Find<RadioButton>("WhenMic"), onVoice = Find<RadioButton>("WhenVoice");
             (cfg.OnVoice ? onVoice : onMic).IsChecked = true;

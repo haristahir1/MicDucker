@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.2
+
+**Stays down through short pauses.** On **Normal**, music is now fully back 2 seconds after you stop talking, so it no longer pops up while you think. It still drops as soon as you start. **Fast** and **Slow** are unchanged.
+
 ## 1.2.1
 
 **Faster.** With **When I speak**, music now drops about a quarter of a second after you start talking. On **Fast** it is back about a second after you stop. In 1.2 that took two to three seconds.

@@ -13,7 +13,7 @@ using Microsoft.Win32;
 
 [assembly: System.Reflection.AssemblyTitle("MicDucker")]
 [assembly: System.Reflection.AssemblyProduct("MicDucker")]
-[assembly: System.Reflection.AssemblyVersion("1.2.1.0")]
+[assembly: System.Reflection.AssemblyVersion("1.2.2.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8", FrameworkDisplayName = ".NET Framework 4.8")]
 
 namespace MicDucker
@@ -176,8 +176,8 @@ namespace MicDucker
         public volatile bool Enabled = true;
         public volatile int Level = 20;            // percent
         public volatile int FadeDownMs = 80;
-        public volatile int FadeUpMs = 600;
-        public volatile int HoldMs = 500;          // wait after the mic closes before bringing music back
+        public volatile int FadeUpMs = 300;
+        public volatile int HoldMs = 1300;         // wait after you stop before bringing music back
         public volatile bool OnVoice = false;      // false = lower while the mic is open, true = only while you speak
         public volatile float VoiceMargin = 3;     // how many times louder than the background counts as speaking
         // Apps that hold the mic open without you talking into them.
@@ -221,6 +221,7 @@ namespace MicDucker
                 }
             }
             catch (Exception ex) { Log.Write("settings: " + ex.Message); }
+            if (s.HoldMs == 500 && s.FadeUpMs == 600) { s.HoldMs = 1300; s.FadeUpMs = 300; } // what Normal was before 1.2.2
             return s;
         }
 
@@ -827,7 +828,7 @@ namespace MicDucker
             using (RegistryKey k = Registry.CurrentUser.CreateSubKey(key))
             {
                 k.SetValue("DisplayName", "MicDucker");
-                k.SetValue("DisplayVersion", "1.2.1");
+                k.SetValue("DisplayVersion", "1.2.2");
                 k.SetValue("DisplayIcon", Exe);
                 k.SetValue("InstallLocation", Settings.Dir);
                 k.SetValue("UninstallString", "\"" + Exe + "\" --uninstall");
