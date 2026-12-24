@@ -40,7 +40,7 @@ You need Windows 10 or 11. There is nothing else to install. So far it has only 
 - **Lower these:** apps that get turned down.
 - **When these use the mic:** apps that trigger it. Switch off any app that keeps the mic open all the time, as DaVinci Resolve does.
 - **Lower music:** the whole time the mic is on, or only when you speak.
-- **Music comes back:** how quickly the volume returns.
+- **Music comes back:** how quickly the volume returns. On **Fast** it is back about a second after you stop talking. If it pops up between your sentences, use **Normal** or **Slow**.
 
 Closing the window leaves MicDucker running by the clock. Right-click its icon there and choose Exit to stop it.
 

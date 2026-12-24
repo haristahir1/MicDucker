@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.1
+
+**Faster.** With **When I speak**, music now drops about a quarter of a second after you start talking. On **Fast** it is back about a second after you stop. In 1.2 that took two to three seconds.
+
 ## 1.2
 
 **New: lower music only when you speak.** Set **Lower music** to **When I speak** and music drops while you talk and comes back when you stop, even in the middle of a call. Other people talking doesn't affect it.
