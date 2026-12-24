@@ -20,4 +20,13 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" "MicDucker-$GITHUB_REF_NAME.zip" --title "MicDucker $GITHUB_REF_NAME" --notes "Unzip to a folder you will keep, then run \`.\\MicDucker.exe --install\` in PowerShell. Windows may warn about an unknown publisher because the app is not signed."
+        run: |
+          # What changed comes from this version's part of CHANGELOG.md
+          awk -v v="## ${GITHUB_REF_NAME#v}" '$0==v{on=1;next} /^## /{on=0} on' CHANGELOG.md > notes.md
+          cat >> notes.md <<'EOF'
+
+          **Install:** unzip to a folder you will keep, then run `.\MicDucker.exe --install` in PowerShell. Windows may warn about an unknown publisher because the app is not signed.
+
+          **Update:** exit MicDucker, replace `MicDucker.exe` with this one and open it again.
+          EOF
+          gh release create "$GITHUB_REF_NAME" "MicDucker-$GITHUB_REF_NAME.zip" --title "MicDucker $GITHUB_REF_NAME" --notes-file notes.md

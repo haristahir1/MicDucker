@@ -1,4 +1,4 @@
-// MicDucker - lowers music/video to a set level while an app is using the microphone, then restores it.
+// MicDucker - lowers music/video to a set level while the microphone is on, or only while you speak, then restores it.
 // Builds with the C# compiler that ships with Windows (see build.ps1). No dependencies.
 using System;
 using System.Collections.Generic;
@@ -13,7 +13,7 @@ using Microsoft.Win32;
 
 [assembly: System.Reflection.AssemblyTitle("MicDucker")]
 [assembly: System.Reflection.AssemblyProduct("MicDucker")]
-[assembly: System.Reflection.AssemblyVersion("1.1.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.2.0.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8", FrameworkDisplayName = ".NET Framework 4.8")]
 
 namespace MicDucker
@@ -82,6 +82,13 @@ namespace MicDucker
         void GetMasterVolume(out float level);
         void SetMute([MarshalAs(UnmanagedType.Bool)] bool mute, ref Guid ctx);
         void GetMute([MarshalAs(UnmanagedType.Bool)] out bool mute);
+    }
+
+    // How loud a stream is right now. Only a number: no sound is read or kept.
+    [ComImport, Guid("C02216F6-8C67-4B5B-9D00-D008E73E0064"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IAudioMeterInformation
+    {
+        void GetPeakValue(out float peak);
     }
 
     // ---------------------------------------------------------------- process lookup
@@ -171,6 +178,8 @@ namespace MicDucker
         public volatile int FadeDownMs = 150;
         public volatile int FadeUpMs = 600;
         public volatile int HoldMs = 500;          // wait after the mic closes before bringing music back
+        public volatile bool OnVoice = false;      // false = lower while the mic is open, true = only while you speak
+        public volatile float VoiceMargin = 3;     // how many times louder than the background counts as speaking
         // Apps that hold the mic open without you talking into them.
         public HashSet<string> IgnoreMic = Set("Resolve,nvcontainer,NVIDIA Overlay,NVIDIA Share,obs64,svchost,audiodg,GameBar,GameBarFTServer,SystemSettings,FC25,FC26");
         // Apps whose sound is never lowered (voices on calls, games).
@@ -200,6 +209,12 @@ namespace MicDucker
                     else if (k == "FadeDownMs" && isNum) s.FadeDownMs = Math.Max(1, n);
                     else if (k == "FadeUpMs" && isNum) s.FadeUpMs = Math.Max(1, n);
                     else if (k == "HoldMs" && isNum) s.HoldMs = Math.Max(0, n);
+                    else if (k == "LowerWhen") s.OnVoice = v.Equals("voice", StringComparison.OrdinalIgnoreCase);
+                    else if (k == "VoiceMargin")
+                    {
+                        float m;
+                        if (float.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out m)) s.VoiceMargin = Math.Max(1.2f, Math.Min(50, m));
+                    }
                     else if (k == "IgnoreMic") s.IgnoreMic = Set(v);
                     else if (k == "NeverLower") s.NeverLower = Set(v);
                     else if (k == "Browsers") s.Browsers = Set(v);
@@ -220,6 +235,10 @@ namespace MicDucker
                     "FadeDownMs=" + FadeDownMs,
                     "FadeUpMs=" + FadeUpMs,
                     "HoldMs=" + HoldMs,
+                    "# mic = lower while the mic is on, voice = only while you speak:",
+                    "LowerWhen=" + (OnVoice ? "voice" : "mic"),
+                    "# How many times louder than the background counts as speaking. Raise it if noise lowers the music:",
+                    "VoiceMargin=" + VoiceMargin.ToString("0.##", CultureInfo.InvariantCulture),
                     "# Apps that hold the mic open and should NOT lower the music:",
                     "IgnoreMic=" + string.Join(",", IgnoreMic),
                     "# Apps whose sound is never lowered:",
@@ -301,6 +320,44 @@ namespace MicDucker
         public void Release() { try { Marshal.ReleaseComObject(Com); } catch { } }
     }
 
+    // Tells speech from background using only the mic's loudness, fed in about 30 times a second.
+    class VoiceGate
+    {
+        const float Least = 0.008f;                 // below this it is silence on any mic
+        const int History = 200;                    // about 6 s
+        const int Recent = 10, Start = 8, Stay = 4; // of the last 10 readings, how many must be loud
+        readonly float[] levels = new float[History], sorted = new float[History];
+        int count, at, recent;
+        float floor;
+        public bool Speaking { get; private set; }
+
+        public void Feed(float level, bool lowered, float margin)
+        {
+            levels[at] = level; at = (at + 1) % History;
+            if (count < History) count++;
+            // Background = the quietest tenth of the last seconds. Even fast talkers pause that much.
+            Array.Copy(levels, sorted, count);
+            Array.Sort(sorted, 0, count);
+            float quiet = sorted[count / 10];
+            if (count < 40) quiet = Math.Min(quiet, 0.01f); // just opened: you may already be talking
+            // Music from speakers is part of the background and drops when lowered. Following it down would set off a loop.
+            if (!lowered || quiet > floor) floor = quiet;
+
+            float limit = Math.Max(Least, floor * margin) * (Speaking ? 0.6f : 1);
+            recent = ((recent << 1) | (level > limit ? 1 : 0)) & ((1 << Recent) - 1);
+            int loud = 0;
+            for (int b = recent; b != 0; b &= b - 1) loud++;
+            Speaking = loud >= (Speaking ? Stay : Start); // speech is sustained; typing leaves gaps
+        }
+    }
+
+    class OpenMic
+    {
+        public Session S;
+        public IAudioMeterInformation Meter;
+        public readonly VoiceGate Gate = new VoiceGate();
+    }
+
     class Playing { public string Name, Path; public float Volume; public bool Active; }
 
     class Engine
@@ -317,7 +374,10 @@ namespace MicDucker
         Guid ctx = new Guid("6f0f1c0e-6f5b-4b1e-9a51-3f8a7a0d9c11");
         float p; // 0 = normal, 1 = fully lowered
 
-        public volatile bool Ducked;
+        const int VoicePauseMs = 900;                    // extra wait in voice mode, so gaps between words don't bring music back
+        readonly Dictionary<string, OpenMic> open = new Dictionary<string, OpenMic>(); // mics in use, by session
+
+        public volatile bool Ducked, Heard;          // lowered right now; heard you speak just now
         public volatile string MicApps = "";
         public volatile bool WindowOpen;                 // only collect the lists below while someone is looking
         public volatile Playing[] Now = new Playing[0];
@@ -483,17 +543,43 @@ namespace MicDucker
 
         HashSet<string> MicUsers()
         {
-            HashSet<string> users = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            HashSet<string> users = new HashSet<string>(StringComparer.OrdinalIgnoreCase), seen = new HashSet<string>();
             foreach (Session s in Sessions(capture, true))
             {
+                bool keep = false;
                 if (s.App.Name != "" && !Apps.IsGame(s.App.Path))
                 {
                     Know(s.App.Name, s.App.Path);
-                    if (!cfg.IgnoreMic.Contains(s.App.Name)) users.Add(s.App.Name);
+                    if (!cfg.IgnoreMic.Contains(s.App.Name))
+                    {
+                        users.Add(s.App.Name);
+                        seen.Add(s.Instance);
+                        if (cfg.OnVoice && !open.ContainsKey(s.Instance))
+                        {
+                            OpenMic m = new OpenMic();
+                            m.S = s; m.Meter = (IAudioMeterInformation)s.Com;
+                            open[s.Instance] = m;
+                            keep = true;
+                        }
+                    }
                 }
-                s.Release();
+                if (!keep) s.Release();
             }
+            foreach (string gone in open.Keys.Where(k => !cfg.OnVoice || !seen.Contains(k)).ToList()) { open[gone].S.Release(); open.Remove(gone); }
             return users;
+        }
+
+        bool Speaking()
+        {
+            bool any = false;
+            foreach (OpenMic m in open.Values)
+            {
+                float level;
+                try { m.Meter.GetPeakValue(out level); } catch { continue; } // mic just closed; dropped on the next look
+                m.Gate.Feed(level, p > 0, cfg.VoiceMargin);
+                any |= m.Gate.Speaking;
+            }
+            return any;
         }
 
         static float Get(Session s) { float v; s.Vol.GetMasterVolume(out v); return v; }
@@ -641,7 +727,7 @@ namespace MicDucker
         void Run()
         {
             Stopwatch clock = Stopwatch.StartNew();
-            long lastDevices = -99999, lastMic = -99999, lastAdopt = -99999, lastFix = -99999, lastOn = -99999, lastUi = -99999, lastStep = 0;
+            long lastVoice = -99999, lastDevices = -99999, lastMic = -99999, lastAdopt = -99999, lastFix = -99999, lastOn = -99999, lastUi = -99999, lastStep = 0;
             LoadKnown();
             HashSet<string> users = new HashSet<string>();
             string shown = "";
@@ -657,12 +743,15 @@ namespace MicDucker
                     {
                         lastMic = now;
                         HashSet<string> u = MicUsers();
-                        if (u.Count > 0) { lastOn = now; users = u; }
+                        if (u.Count > 0) { users = u; if (!cfg.OnVoice) lastOn = now; }
                         string label = string.Join(", ", u);
                         if (label != shown) { shown = label; MicApps = label; Log.Write(label == "" ? "mic closed" : "mic in use by " + label); }
                     }
+                    if (open.Count > 0 && now - lastVoice >= 20) { lastVoice = now; if (Speaking()) lastOn = now; }
+                    int hold = cfg.HoldMs + (cfg.OnVoice ? VoicePauseMs : 0);
                     bool preview = Previewing;
-                    bool want = !quitting && (preview || (cfg.Enabled && now - lastOn <= (p > 0 || Ducked ? cfg.HoldMs : 0) + 100));
+                    bool want = !quitting && (preview || (cfg.Enabled && now - lastOn <= (p > 0 || Ducked ? hold : 0) + 100));
+                    Heard = open.Count > 0 && now - lastOn <= hold + 100;
                     if (tracked.Count > 0) Retarget();
                     if (want && now - lastAdopt >= 250) { lastAdopt = now; Adopt(users); }
 
@@ -677,13 +766,13 @@ namespace MicDucker
                     if (!want && p == 0 && now - lastFix > 2000) { lastFix = now; RestoreLeftovers(); }
                     if (WindowOpen && now - lastUi >= 250) { lastUi = now; Snapshot(); }
                     if (quitting) return;
-                    stop.WaitOne(preview || p != old || (p > 0 && p < 1) ? 12 : 80);
+                    stop.WaitOne(preview || p != old || (p > 0 && p < 1) ? 12 : open.Count > 0 ? 25 : 80);
                 }
                 catch (Exception ex)
                 {
                     Log.Write("retrying after: " + ex.Message); // e.g. the Windows audio service restarted
                     if (quitting) return;
-                    capture.Clear(); render.Clear(); devices = null; lastDevices = -99999;
+                    capture.Clear(); render.Clear(); open.Clear(); devices = null; lastDevices = -99999;
                     stop.WaitOne(1000);
                 }
             }
@@ -724,7 +813,7 @@ namespace MicDucker
             Type t = Type.GetTypeFromProgID("WScript.Shell");
             dynamic shell = Activator.CreateInstance(t);
             dynamic l = shell.CreateShortcut(Link);
-            l.TargetPath = Exe; l.WorkingDirectory = Settings.Dir; l.Description = "Lowers music while your mic is on";
+            l.TargetPath = Exe; l.WorkingDirectory = Settings.Dir; l.Description = "Lowers music while your mic is on or while you speak";
             l.Save();
         }
 
@@ -736,7 +825,7 @@ namespace MicDucker
             using (RegistryKey k = Registry.CurrentUser.CreateSubKey(key))
             {
                 k.SetValue("DisplayName", "MicDucker");
-                k.SetValue("DisplayVersion", "1.1");
+                k.SetValue("DisplayVersion", "1.2");
                 k.SetValue("DisplayIcon", Exe);
                 k.SetValue("InstallLocation", Settings.Dir);
                 k.SetValue("UninstallString", "\"" + Exe + "\" --uninstall");

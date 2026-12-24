@@ -75,6 +75,11 @@ namespace MicDucker
             boot.IsChecked = Startup.On;
             Speed("Fast", 200, 250); Speed("Normal", 500, 600); Speed("Slow", 1500, 1500);
 
+            RadioButton onMic = Find<RadioButton>("WhenMic"), onVoice = Find<RadioButton>("WhenVoice");
+            (cfg.OnVoice ? onVoice : onMic).IsChecked = true;
+            onMic.Checked += delegate { cfg.OnVoice = false; cfg.Save(); Tick(); };
+            onVoice.Checked += delegate { cfg.OnVoice = true; cfg.Save(); Tick(); };
+
             level.ValueChanged += delegate
             {
                 int v = (int)Math.Round(level.Value);
@@ -163,13 +168,15 @@ namespace MicDucker
         void Tick()
         {
             string mic = engine.MicApps;
-            bool live = mic != "" && cfg.Enabled;
+            bool open = mic != "" && cfg.Enabled, live = open && (!cfg.OnVoice || engine.Heard);
             if (level.IsMouseCaptureWithin) engine.Preview(700);
             else if (dirty) { dirty = false; cfg.Save(); }
 
             string path; string first = mic.Split(',')[0];
             lock (engine.MicKnown) engine.MicKnown.TryGetValue(first, out path);
-            Find<TextBlock>("Status").Text = !cfg.Enabled ? "Turned off" : live ? Apps.Friendly(first, path ?? "") + " is using the mic" : "Mic is off";
+            Find<TextBlock>("Status").Text = !cfg.Enabled ? "Turned off" : !open ? "Mic is off"
+                : !cfg.OnVoice ? Apps.Friendly(first, path ?? "") + " is using the mic" : live ? "You're speaking" : "Waiting for you to speak";
+            Find<TextBlock>("LevelNote").Text = cfg.OnVoice ? "Volume while you speak" : "Volume while the mic is on";
             Find<System.Windows.Shapes.Ellipse>("Lamp").Fill = live ? Red : Gray;
             fill.Background = live ? Red : White;
             if (power.IsChecked != cfg.Enabled) power.IsChecked = cfg.Enabled;
