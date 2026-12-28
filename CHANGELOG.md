@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.3
+
+**Smooth fade back in.** Music now swells back gradually instead of jumping up at the end. It takes the same total time as before, and it still drops as soon as you start.
+
 ## 1.2.2
 
 **Stays down through short pauses.** On **Normal**, music is now fully back 2 seconds after you stop talking, so it no longer pops up while you think. It still drops as soon as you start. **Fast** and **Slow** are unchanged.

@@ -13,7 +13,7 @@ using Microsoft.Win32;
 
 [assembly: System.Reflection.AssemblyTitle("MicDucker")]
 [assembly: System.Reflection.AssemblyProduct("MicDucker")]
-[assembly: System.Reflection.AssemblyVersion("1.2.2.0")]
+[assembly: System.Reflection.AssemblyVersion("1.2.3.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8", FrameworkDisplayName = ".NET Framework 4.8")]
 
 namespace MicDucker
@@ -176,8 +176,8 @@ namespace MicDucker
         public volatile bool Enabled = true;
         public volatile int Level = 20;            // percent
         public volatile int FadeDownMs = 80;
-        public volatile int FadeUpMs = 300;
-        public volatile int HoldMs = 1300;         // wait after you stop before bringing music back
+        public volatile int FadeUpMs = 1100;
+        public volatile int HoldMs = 500;          // wait after you stop before bringing music back
         public volatile bool OnVoice = false;      // false = lower while the mic is open, true = only while you speak
         public volatile float VoiceMargin = 3;     // how many times louder than the background counts as speaking
         // Apps that hold the mic open without you talking into them.
@@ -221,7 +221,9 @@ namespace MicDucker
                 }
             }
             catch (Exception ex) { Log.Write("settings: " + ex.Message); }
-            if (s.HoldMs == 500 && s.FadeUpMs == 600) { s.HoldMs = 1300; s.FadeUpMs = 300; } // what Normal was before 1.2.2
+            // What Normal and Fast were in earlier versions
+            if ((s.HoldMs == 500 && s.FadeUpMs == 600) || (s.HoldMs == 1300 && s.FadeUpMs == 300)) { s.HoldMs = 500; s.FadeUpMs = 1100; }
+            if (s.HoldMs == 200 && s.FadeUpMs == 250) { s.HoldMs = 100; s.FadeUpMs = 350; }
             return s;
         }
 
@@ -646,6 +648,16 @@ namespace MicDucker
             if (changed) saved.Write();
         }
 
+        // Volume at p (0 = normal, 1 = lowered). Ears don't hear volume evenly: a straight line from 3 % to 100 % sounds like
+        // a jump. So this moves evenly in heard loudness (about volume to the power 0.6) and eases in and out.
+        static float Fade(float normal, float lowered, float p)
+        {
+            if (p <= 0) return normal;
+            if (p >= 1) return lowered;
+            double a = Math.Pow(normal, 0.6), b = Math.Pow(lowered, 0.6);
+            return (float)Math.Pow(a + (b - a) * p * p * (3 - 2 * p), 1 / 0.6);
+        }
+
         void Apply()
         {
             float live = 0;
@@ -667,7 +679,7 @@ namespace MicDucker
                         tracked.RemoveAt(i);
                         continue;
                     }
-                    float want = s.Original + (s.Target - s.Original) * p;
+                    float want = Fade(s.Original, s.Target, p);
                     if (Math.Abs(now - want) > 0.0005f) Put(s, want);
                     live = Math.Max(live, want);
                 }
@@ -828,7 +840,7 @@ namespace MicDucker
             using (RegistryKey k = Registry.CurrentUser.CreateSubKey(key))
             {
                 k.SetValue("DisplayName", "MicDucker");
-                k.SetValue("DisplayVersion", "1.2.2");
+                k.SetValue("DisplayVersion", "1.2.3");
                 k.SetValue("DisplayIcon", Exe);
                 k.SetValue("InstallLocation", Settings.Dir);
                 k.SetValue("UninstallString", "\"" + Exe + "\" --uninstall");
